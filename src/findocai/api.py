@@ -5,7 +5,7 @@ from fastapi import FastAPI, HTTPException
 from google.genai import errors
 from pydantic import BaseModel, Field
 
-from findocai.generate import ask
+from findocai.generate import Unit, ask
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +31,8 @@ class QueryResponse(BaseModel):
     answer: str
     citations: list[Citation]
     model_version: str | None
+    value: float | None
+    unit: Unit | None = None
 
 
 @app.get("/health")

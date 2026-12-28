@@ -14,3 +14,6 @@ data/
 
 #Created when Windows copies files into WSL - Not used as of now
 *:Zone.Identifier
+
+# Agenst
+CLAUDE.md

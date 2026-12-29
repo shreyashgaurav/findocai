@@ -9,7 +9,16 @@ from findocai.retry import with_retries
 
 MODEL = "gemini-2.5-flash"
 
-client = genai.Client(http_options=types.HttpOptions(timeout=60_000))
+# client = genai.Client(http_options=types.HttpOptions(timeout=60_000))
+
+# cretaed on first use, not on imports
+_client = None
+def get_client():
+    global _client #rebinding the module-level variable, not a local 
+    if _client is None:
+        _client = genai.Client(http_options=types.HttpOptions(timeout=60_000))
+    return _client
+
 
 SYSTEM_PROMPT = """You answer questions about company financial documents.
 
@@ -55,21 +64,46 @@ def format_sources(hits):
     return "\n\n".join(blocks)
 
 
-def ask(question):
-    hits = retrieve(question)
-    prompt = f"source:\n{format_sources(hits)}\n\nQuestion:{question}"
+# def ask(question):
+#     hits = retrieve(question)
+#     # prompt = f"source:\n{format_sources(hits)}\n\nQuestion:{question}"
+#     prompt = build_prompt(question, hits)
+#     response = with_retries(
+#         get_client.models.generate_content,
+#         model=MODEL,
+#         contents=prompt,
+#         config=types.GenerateContentConfig(
+#             system_instruction=SYSTEM_PROMPT,
+#             response_mime_type="application/json",
+#             response_schema=Answer,
+#         ),
+#     )
+#     answer = response.parsed
 
-    response = with_retries(
-        client.models.generate_content,
-        model=MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=SYSTEM_PROMPT,
-            response_mime_type="application/json",
-            response_schema=Answer,
-        ),
-    )
-    answer = response.parsed
+#     tag_to_hit = {f"T{i}": hit for i, hit in enumerate(hits, start=1)}
+#     citations = [
+#         {
+#             "tag": tag,
+#             "doc_key": tag_to_hit[tag]["doc_key"],
+#             "page": tag_to_hit[tag]["page"],
+#         }
+#         for tag in answer.citations
+#         if tag in tag_to_hit
+#     ]
+
+#     return {
+#         "answered": answer.answered,
+#         "answer": answer.answer,
+#         "citations": citations,
+#         "model_version": response.model_version,
+#         "value": answer.value,
+#         "unit": answer.unit,
+#     }
+
+def ask(question):
+    # The full pipeline = retrieve, prompt, call, map teh cited tags back to documnt, page
+    hits = retrieve(question)
+    result = call_model(build_prompt(question, hits))
 
     tag_to_hit = {f"T{i}": hit for i, hit in enumerate(hits, start=1)}
     citations = [
@@ -78,15 +112,33 @@ def ask(question):
             "doc_key": tag_to_hit[tag]["doc_key"],
             "page": tag_to_hit[tag]["page"],
         }
-        for tag in answer.citations
+        for tag in result["citations"]
+        # A hallucinated tag is dropped
         if tag in tag_to_hit
     ]
+    return {**result, "citations": citations}
 
-    return {
-        "answered": answer.answered,
-        "answer": answer.answer,
-        "citations": citations,
-        "model_version": response.model_version,
-        "value": answer.value,
-        "unit": answer.unit,
-    }
+def build_prompt(question, hits):
+    #No sources = > send only the question.
+    #We skip the "Sources:" heading so the model isn't told sources exist.
+    if not hits:
+        return f"Question: {question}"
+    #Normal case: labelled sources, a blank line, then the question.
+    return f"Sources:\n{format_sources(hits)}\n\nQuestion: {question}"
+
+
+def call_model(prompt, system_prompt=SYSTEM_PROMPT):
+    response = with_retries(
+        get_client().models.generate_content,
+        model = MODEL,
+        contents = prompt,
+        config= types.GenerateContentConfig(
+            system_instruction =system_prompt,
+            response_mime_type= "application/json",
+            response_schema= Answer,
+        ),
+    )
+    answer = response.parsed
+    if answer is None:
+        raise ValueError(f"Model reply did not match the schema: {response.text!r}")
+    return {**answer.model_dump(), "model_version": response.model_version}
